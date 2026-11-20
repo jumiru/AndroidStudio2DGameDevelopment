@@ -5037,23 +5037,23 @@ public class GameBoard {
     }
 
     private String getTextForValue(int val) {
-        if (val == -1 || val == GameBoardArray.JOKER_VALUE) {
+        if (val < 0 || val == GameBoardArray.JOKER_VALUE) {
             return "";
-        } else if (val < 10) {
-            return Integer.toString(1 << val);
-        } else if (val < 20) {
-            return (1 << (val - 10)) + "k";
-        } else if (val < 30) {
-            return (1 << (val - 20)) + "M";
-        } else if (val < 40) {
-            return (1 << (val - 30)) + "G";
-        } else if (val < 50) {
-            return (1 << (val - 40)) + "T";
-        } else if (val < 60) {
-            return (1 << (val - 50)) + "E";
         }
-        return "";
+        int prefixIndex = val / 10;
+        String number = Integer.toString(1 << (val % 10));
+        if (prefixIndex == 0) {
+            return number;
+        }
+        if (prefixIndex <= VALUE_PREFIXES.length) {
+            return number + VALUE_PREFIXES[prefixIndex - 1];
+        }
+        // Beyond the last prefix: show the exponent, e.g. "2^105"
+        return "2^" + val;
     }
+
+    // Binary-style SI prefixes: each step is a factor of 2^10 (~1000)
+    private static final String[] VALUE_PREFIXES = {"k", "M", "G", "T", "P", "E", "Z", "Y", "R", "Q"};
 
     public int getBuyButtonIndexAt(int x, int y) {
         if (undoBuyRect == null) return -1;
