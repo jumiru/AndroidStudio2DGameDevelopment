@@ -134,6 +134,13 @@ public class GameBoard {
     // A chain of at least this many merges within one move ("double combo") creates a
     // joker field at the last merge's position. Only one joker field may exist at a time.
     private static final int JOKER_FIELD_MIN_CHAIN_LENGTH = 2;
+    // Every chained merge from the third on (triple combo, quadruple combo, ...) grants
+    // this many extra random bonuses.
+    private static final int CHAIN_BONUS_MIN_CHAIN_LENGTH = 3;
+    private static final int CHAIN_BONUS_AMOUNT = 2;
+    // A single combo of 7+ stones grants extra random bonuses: 2 for 7, 4 for 8, 6 for 9, ...
+    private static final int BIG_COMBO_BONUS_MIN_SIZE = 7;
+    private static final int BIG_COMBO_BONUS_PER_STONE = 2;
     private static final int JOKER_FIELD_BORDER_COLOR = 0xffffd700;
     private static final int JOKER_FIELD_INNER_BORDER_COLOR = 0xfffff5cc;
     private static final long BASE_COMBO_SCORE = 4L;
@@ -510,7 +517,8 @@ public class GameBoard {
 
     private int animateBonusCounter;
     private int bonusWin;
-    private int bonusWin2 = -1;
+    // Bonuses already awarded whose pop-up animation still has to be shown, in order.
+    private final java.util.ArrayDeque<Integer> pendingBonusWins = new java.util.ArrayDeque<>();
     private Rect bonusWinRect;
     private Drawable bonusWinDrawable;
 
@@ -789,7 +797,7 @@ public class GameBoard {
                         "Bringe gleiche Steine zusammen und lass sie verschmelzen. Diese kurze Einführung zeigt dir die wichtigsten Elemente.",
                         null),
                 new TutorialOverlay.Step("Spielfeld",
-                        "Tippe einen Stein an und danach sein Ziel – ist der Weg frei, wird er dorthin verschoben. Ab 4 gleichen Steinen verschmelzen sie, größere und verkettete Combos bringen deutlich mehr Punkte. Riesige Combos erschaffen einen Jokerstein (passt zu jedem Wert), verkettete Combos ein goldenes Bonusfeld.",
+                        "Tippe einen Stein an und danach sein Ziel – ist der Weg frei, wird er dorthin verschoben. Ab 4 gleichen Steinen verschmelzen sie, größere und verkettete Combos bringen deutlich mehr Punkte. Riesige Combos erschaffen einen Jokerstein (passt zu jedem Wert), verkettete Combos ein goldenes Bonusfeld. Ab einer Dreifach-Kette und ab 7er-Combos gibt es zusätzliche Boni.",
                         () -> new Rect(0, 0, canvasWidth, (int) (height * cellHeight))),
                 new TutorialOverlay.Step("Boni",
                         "Hier kaufst du Boni wie Rückgängig, Tausch oder Bombe. Tippen kauft, langes Drücken zeigt Details.",
@@ -902,7 +910,7 @@ public class GameBoard {
         levelPruneRects = null;
         levelPrunePaints = null;
         levelPruneTexts = null;
-        bonusWin2 = -1;
+        pendingBonusWins.clear();
 
         level = 1;
         levelText = "Level: " + level;
@@ -3756,6 +3764,20 @@ public class GameBoard {
          }
          chainLength++;
 
+         // Extra bonuses for skilful moves (not for combos the shuffle bonus set up).
+         if (!suppressJokerRewardsThisChain) {
+             int extraBonuses = 0;
+             if (mergeGroup.size() >= BIG_COMBO_BONUS_MIN_SIZE) {
+                 extraBonuses += (mergeGroup.size() - BIG_COMBO_BONUS_MIN_SIZE + 1) * BIG_COMBO_BONUS_PER_STONE;
+             }
+             if (chainLength >= CHAIN_BONUS_MIN_CHAIN_LENGTH) {
+                 extraBonuses += CHAIN_BONUS_AMOUNT;
+             }
+             if (extraBonuses > 0) {
+                 awardRandomBonuses(extraBonuses);
+             }
+         }
+
          long liveScore = safeAdd(score, chainScoreProduct);
          if (!highscoreLockedByCheat && liveScore > highScore) {
              highScore = liveScore;
@@ -3798,9 +3820,9 @@ public class GameBoard {
 
     private void finishBonusAnimation() {
         updateBonusValues();
-        if (bonusWin2 >= 0) {
-            bonusWin = bonusWin2;
-            bonusWin2 = -1;
+        Integer next = pendingBonusWins.poll();
+        if (next != null) {
+            bonusWin = next;
             startBonusAnimation();
         }
     }
@@ -4002,24 +4024,26 @@ public class GameBoard {
     }
 
     private void awardRandomBonus() {
-        bonusWin = getWeightedRandomBonusIndex();
-        addBonusCount(bonusWin, BONUS_AWARD_AMOUNT);
-        // Draw second bonus after updating the count so the damping
-        // naturally reduces the chance of receiving the same one again.
-        bonusWin2 = getWeightedRandomBonusIndex();
-        addBonusCount(bonusWin2, BONUS_AWARD_AMOUNT);
-        startBonusAnimation();
+        awardRandomBonuses(2);
     }
 
     private void awardSingleRandomBonus() {
-        int bonus = getWeightedRandomBonusIndex();
-        addBonusCount(bonus, BONUS_AWARD_AMOUNT);
-        // Queue behind a running bonus animation instead of cutting it off.
-        if (animateBonusCounter > 0 && bonusWin2 < 0) {
-            bonusWin2 = bonus;
-        } else {
-            bonusWin = bonus;
-            startBonusAnimation();
+        awardRandomBonuses(1);
+    }
+
+    private void awardRandomBonuses(int count) {
+        for (int i = 0; i < count; i++) {
+            // Each bonus is drawn after the previous count update, so the damping
+            // naturally reduces the chance of receiving the same one again.
+            int bonus = getWeightedRandomBonusIndex();
+            addBonusCount(bonus, BONUS_AWARD_AMOUNT);
+            // Queue behind a running bonus animation instead of cutting it off.
+            if (animateBonusCounter > 0) {
+                pendingBonusWins.add(bonus);
+            } else {
+                bonusWin = bonus;
+                startBonusAnimation();
+            }
         }
     }
 
