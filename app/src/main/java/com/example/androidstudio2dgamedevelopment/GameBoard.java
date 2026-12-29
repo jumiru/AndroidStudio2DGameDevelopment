@@ -132,7 +132,7 @@ public class GameBoard {
     private static final int JOKER_STONE_MIN_COMBO_SIZE = 6;
     private static final int JOKER_STONE_COLOR = 0xffe040fb;
     // A chain of at least this many merges within one move ("double combo") creates a
-    // joker field at the last merge's position. Only one joker field may exist at a time.
+    // joker field at the last merge's position. Several joker fields may exist at once.
     private static final int JOKER_FIELD_MIN_CHAIN_LENGTH = 2;
     // Every chained merge from the third on (triple combo, quadruple combo, ...) grants
     // this many extra random bonuses.
@@ -635,10 +635,12 @@ public class GameBoard {
     private int swap2ndMergePositionX;
     private int swap2ndMergePositionY;
 
-    // joker field: a single static board position that awards a bonus when a combo
+    // joker fields: static board positions that each award a bonus when a combo
     // lands on it, then relocates elsewhere
-    private int jokerFieldX = -1;
-    private int jokerFieldY = -1;
+    private final boolean[][] jokerFields;
+    // Position of the most recent merge, where a chain's joker field is created.
+    private int lastMergeX;
+    private int lastMergeY;
     private Paint jokerFieldBorderPaint;
     private Paint jokerFieldInnerBorderPaint;
     private RectF jokerFieldRectF;
@@ -661,6 +663,7 @@ public class GameBoard {
 
         this.width = prefs.getInt("width", 5);
         this.height = prefs.getInt("height", 7);
+        jokerFields = new boolean[width][height];
 
         // One-time highscore reset: bump HIGHSCORE_RESET_VERSION to reset again in the future
         int savedResetVersion = prefs.getInt(PREF_KEY_HIGHSCORE_RESET_VERSION, 0);
@@ -890,9 +893,9 @@ public class GameBoard {
         shiftSelectionPulseTick = 0;
         touchDownX = 0;
         touchDownY = 0;
-        // No joker field until the player earns one with a double (or bigger) combo.
-        jokerFieldX = -1;
-        jokerFieldY = -1;
+        // No joker fields until the player earns one with a double (or bigger) combo.
+        clearJokerFields();
+        suppressJokerRewardsThisChain = false;
         lineDissolveAnimationRunning = false;
         lineDissolveRects = null;
         lineDissolvePaints = null;
@@ -958,8 +961,7 @@ public class GameBoard {
             root.put("shuffleCounter", shuffleCounter);
             root.put("tripleDrawCounter", tripleDrawCounter);
             root.put("tripleDrawMovesLeft", tripleDrawMovesLeft);
-            root.put("jokerFieldX", jokerFieldX);
-            root.put("jokerFieldY", jokerFieldY);
+            root.put("jokerFields", jokerFieldsToJson());
 
             root.put("board", boardToJson(gameBoardArray.exportBoard()));
 
@@ -1018,12 +1020,7 @@ public class GameBoard {
             shuffleCounter = root.optInt("shuffleCounter", 0);
             tripleDrawCounter = root.optInt("tripleDrawCounter", 0);
             tripleDrawMovesLeft = root.optInt("tripleDrawMovesLeft", 0);
-            jokerFieldX = root.optInt("jokerFieldX", -1);
-            jokerFieldY = root.optInt("jokerFieldY", -1);
-            if (jokerFieldX < 0 || jokerFieldY < 0 || jokerFieldX >= width || jokerFieldY >= height) {
-                jokerFieldX = -1;
-                jokerFieldY = -1;
-            }
+            loadJokerFields(root);
 
             return true;
         } catch (IOException | JSONException e) {
@@ -1116,8 +1113,7 @@ public class GameBoard {
             root.put("shuffleCounter", shuffleCounter);
             root.put("tripleDrawCounter", tripleDrawCounter);
             root.put("tripleDrawMovesLeft", tripleDrawMovesLeft);
-            root.put("jokerFieldX", jokerFieldX);
-            root.put("jokerFieldY", jokerFieldY);
+            root.put("jokerFields", jokerFieldsToJson());
             root.put("board", boardToJson(gameBoardArray.exportBoard()));
             JSONArray undoArr = new JSONArray();
             for (int[][] snapshot : gameBoardArray.exportUndoStack()) {
@@ -1175,12 +1171,7 @@ public class GameBoard {
             shuffleCounter = root.optInt("shuffleCounter", 0);
             tripleDrawCounter = root.optInt("tripleDrawCounter", 0);
             tripleDrawMovesLeft = root.optInt("tripleDrawMovesLeft", 0);
-            jokerFieldX = root.optInt("jokerFieldX", -1);
-            jokerFieldY = root.optInt("jokerFieldY", -1);
-            if (jokerFieldX < 0 || jokerFieldY < 0 || jokerFieldX >= width || jokerFieldY >= height) {
-                jokerFieldX = -1;
-                jokerFieldY = -1;
-            }
+            loadJokerFields(root);
 
             levelText = "Level: " + level;
             levelHintText = getNextLevelHintText();
@@ -1242,8 +1233,7 @@ public class GameBoard {
             root.put("shuffleCounter", shuffleCounter);
             root.put("tripleDrawCounter", tripleDrawCounter);
             root.put("tripleDrawMovesLeft", tripleDrawMovesLeft);
-            root.put("jokerFieldX", jokerFieldX);
-            root.put("jokerFieldY", jokerFieldY);
+            root.put("jokerFields", jokerFieldsToJson());
             root.put("board", boardToJson(gameBoardArray.exportBoard()));
             JSONArray undoArr = new JSONArray();
             for (int[][] snapshot : gameBoardArray.exportUndoStack()) {
@@ -1290,8 +1280,6 @@ public class GameBoard {
             int importedShuffleCounter = root.optInt("shuffleCounter", 0);
             int importedTripleDrawCounter = root.optInt("tripleDrawCounter", 0);
             int importedTripleDrawMovesLeft = root.optInt("tripleDrawMovesLeft", 0);
-            int importedJokerFieldX = root.optInt("jokerFieldX", -1);
-            int importedJokerFieldY = root.optInt("jokerFieldY", -1);
 
             gameInit();
             gameBoardArray.importBoard(board);
@@ -1312,12 +1300,7 @@ public class GameBoard {
             shuffleCounter = importedShuffleCounter;
             tripleDrawCounter = importedTripleDrawCounter;
             tripleDrawMovesLeft = importedTripleDrawMovesLeft;
-            jokerFieldX = importedJokerFieldX;
-            jokerFieldY = importedJokerFieldY;
-            if (jokerFieldX < 0 || jokerFieldY < 0 || jokerFieldX >= width || jokerFieldY >= height) {
-                jokerFieldX = -1;
-                jokerFieldY = -1;
-            }
+            loadJokerFields(root);
 
             levelText = "Level: " + level;
             levelHintText = getNextLevelHintText();
@@ -1326,6 +1309,45 @@ public class GameBoard {
             return true;
         } catch (JSONException | RuntimeException e) {
             return false;
+        }
+    }
+
+    private void clearJokerFields() {
+        for (boolean[] col : jokerFields) java.util.Arrays.fill(col, false);
+    }
+
+    /** All joker fields as a list of [x, y] pairs. */
+    private JSONArray jokerFieldsToJson() {
+        JSONArray fields = new JSONArray();
+        for (int x = 0; x < width; x++) {
+            for (int y = 0; y < height; y++) {
+                if (jokerFields[x][y]) {
+                    fields.put(new JSONArray().put(x).put(y));
+                }
+            }
+        }
+        return fields;
+    }
+
+    private void loadJokerFields(JSONObject root) {
+        clearJokerFields();
+        JSONArray fields = root.optJSONArray("jokerFields");
+        if (fields == null) {
+            // Saves from before multiple joker fields were possible hold a single position.
+            addJokerFieldIfOnBoard(root.optInt("jokerFieldX", -1), root.optInt("jokerFieldY", -1));
+            return;
+        }
+        for (int i = 0; i < fields.length(); i++) {
+            JSONArray pos = fields.optJSONArray(i);
+            if (pos != null) {
+                addJokerFieldIfOnBoard(pos.optInt(0, -1), pos.optInt(1, -1));
+            }
+        }
+    }
+
+    private void addJokerFieldIfOnBoard(int x, int y) {
+        if (x >= 0 && y >= 0 && x < width && y < height) {
+            jokerFields[x][y] = true;
         }
     }
 
@@ -2279,7 +2301,7 @@ public class GameBoard {
                 }
 
                 // Drawn last so the frame sits on top of whatever tile occupies the cell.
-                if (x == jokerFieldX && y == jokerFieldY) {
+                if (jokerFields[x][y]) {
                     drawJokerFieldBorder(canvas, rectArray[x][y]);
                 }
             }
@@ -2821,10 +2843,9 @@ public class GameBoard {
                     }
                     boardWideMergeScanActive = false;
                     // A chain of 2+ merges this move ("double combo") creates a joker
-                    // field at the last merge's position, replacing any existing one.
+                    // field at the last merge's position, in addition to existing ones.
                     if (!suppressJokerRewardsThisChain && chainLength >= JOKER_FIELD_MIN_CHAIN_LENGTH) {
-                        jokerFieldX = targetPositionX;
-                        jokerFieldY = targetPositionY;
+                        jokerFields[lastMergeX][lastMergeY] = true;
                     }
                     suppressJokerRewardsThisChain = false;
                     finalizeChainScoreIfNeeded();
@@ -3701,11 +3722,10 @@ public class GameBoard {
                 Toast.LENGTH_SHORT).show());
     }
 
-    /** The joker field converts into two random bonuses, then disappears until re-earned. */
-    private void triggerJokerField() {
+    /** The joker field at (x, y) converts into two random bonuses, then disappears. */
+    private void triggerJokerField(int x, int y) {
         awardRandomBonus();
-        jokerFieldX = -1;
-        jokerFieldY = -1;
+        jokerFields[x][y] = false;
     }
 
     private void startMergeAnimation() {
@@ -3745,11 +3765,15 @@ public class GameBoard {
          // cancels the remaining forced drop-ins and hands control back to the player.
          dropInCount = 0;
 
-         if (!suppressJokerRewardsThisChain && targetPositionX == jokerFieldX && targetPositionY == jokerFieldY) {
-             triggerJokerField();
+         lastMergeX = targetPositionX;
+         lastMergeY = targetPositionY;
+
+         if (!suppressJokerRewardsThisChain && jokerFields[targetPositionX][targetPositionY]) {
+             triggerJokerField(targetPositionX, targetPositionY);
          }
-         // Spawning the diamond (joker stone) also grants one extra random bonus.
-         if (gameBoardArray.get(targetPositionX, targetPositionY) == GameBoardArray.JOKER_VALUE) {
+         // A combo big enough for a joker stone also grants one random bonus - even if no
+         // stone could spawn because there already is one on the board.
+         if (!suppressJokerRewardsThisChain && mergeGroup.size() >= JOKER_STONE_MIN_COMBO_SIZE) {
              awardSingleRandomBonus();
          }
 
@@ -5061,23 +5085,8 @@ public class GameBoard {
     }
 
     private String getTextForValue(int val) {
-        if (val < 0 || val == GameBoardArray.JOKER_VALUE) {
-            return "";
-        }
-        int prefixIndex = val / 10;
-        String number = Integer.toString(1 << (val % 10));
-        if (prefixIndex == 0) {
-            return number;
-        }
-        if (prefixIndex <= VALUE_PREFIXES.length) {
-            return number + VALUE_PREFIXES[prefixIndex - 1];
-        }
-        // Beyond the last prefix: show the exponent, e.g. "2^105"
-        return "2^" + val;
+        return TileLabels.forValue(val);
     }
-
-    // Binary-style SI prefixes: each step is a factor of 2^10 (~1000)
-    private static final String[] VALUE_PREFIXES = {"k", "M", "G", "T", "P", "E", "Z", "Y", "R", "Q"};
 
     public int getBuyButtonIndexAt(int x, int y) {
         if (undoBuyRect == null) return -1;
